@@ -931,7 +931,7 @@
     }
 </style>
 
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     window.newsDataList = @json($modalList ?? []);
 
     function openNewsModal(idx) {

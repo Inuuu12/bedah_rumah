@@ -5,7 +5,6 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\PostingController;
 use App\Models\User;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -15,89 +14,9 @@ use Illuminate\Support\Facades\Schema;
 // Public Routes
 Route::get('/', [HomeController::class, 'index'])->name('home');
 Route::get('/dokumentasi', [HomeController::class, 'dokumentasi'])->name('dokumentasi.index');
-Route::get('/api/penerima-kecamatan/{id_kec}', [HomeController::class, 'getPenerimaByKecamatan'])->name('api.penerima.kecamatan');
-
-// Helper route untuk migrasi database di server shared hosting / cPanel
-Route::get('/migrate', function () {
-    try {
-        Artisan::call('migrate', ['--force' => true]);
-        $output = Artisan::output();
-
-        // Jalankan sinkronisasi akun dari USER_DESK_RTLH_SHARE
-        try {
-            Artisan::call('db:seed', ['--class' => 'DeskUserSeeder', '--force' => true]);
-            $output .= "\n".Artisan::output();
-        } catch (Throwable $se) {
-            // Fallback jika tidak dapat menulis ke database saat ini
-        }
-
-        if (Schema::hasTable('users')) {
-            User::updateOrCreate(
-                ['email' => 'admin@bogorkab.go.id'],
-                [
-                    'name' => 'Administrator Pemkab Bogor',
-                    'password' => Hash::make('adm4bestie26'),
-                ]
-            );
-        }
-
-        // Pastikan tabel postings dibuat jika belum ada di database server
-        if (! Schema::hasTable('postings')) {
-            Schema::create('postings', function (\Illuminate\Database\Schema\Blueprint $table) {
-                $table->id();
-                $table->dateTime('tanggal_posting')->useCurrent();
-                $table->unsignedBigInteger('id_bnba')->nullable()->index();
-                $table->string('judul')->nullable();
-                $table->longText('keterangan');
-                $table->string('link_instagram')->nullable();
-                $table->string('link_facebook')->nullable();
-                $table->string('link_tiktok')->nullable();
-                $table->string('link_youtube')->nullable();
-                $table->string('foto_persiapan_1')->nullable();
-                $table->string('foto_persiapan_2')->nullable();
-                $table->string('foto_persiapan_3')->nullable();
-                $table->string('foto_pembangunan_1')->nullable();
-                $table->string('foto_pembangunan_2')->nullable();
-                $table->string('foto_pembangunan_3')->nullable();
-                $table->string('foto_selesai_1')->nullable();
-                $table->string('foto_selesai_2')->nullable();
-                $table->string('foto_selesai_3')->nullable();
-                $table->string('file_rab')->nullable();
-                $table->string('nama_file_rab')->nullable();
-                $table->string('tim_pelapor')->nullable();
-                $table->unsignedBigInteger('user_id')->nullable();
-                $table->enum('status', ['DRAFT', 'PUBLISHED'])->default('PUBLISHED');
-                $table->timestamps();
-            });
-            $output .= "\nTabel postings berhasil dibuat.";
-        }
-
-        if (Schema::hasTable('postings') && ! Schema::hasColumn('postings', 'link_youtube')) {
-            Schema::table('postings', function (\Illuminate\Database\Schema\Blueprint $table) {
-                $table->string('link_youtube')->nullable()->after('link_tiktok');
-            });
-        }
-
-        // Pastikan direktori uploads untuk dokumentasi siap di public
-        if (! file_exists(public_path('uploads/postings'))) {
-            @mkdir(public_path('uploads/postings'), 0755, true);
-        }
-        if (! file_exists(public_path('uploads/rab'))) {
-            @mkdir(public_path('uploads/rab'), 0755, true);
-        }
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Tabel sistem berhasil dimigrasi & 479 akun login USER_DESK_RTLH_SHARE berhasil disinkronkan!',
-            'output' => $output,
-        ]);
-    } catch (Throwable $e) {
-        return response()->json([
-            'status' => 'error',
-            'message' => 'Gagal menjalankan migrasi: '.$e->getMessage(),
-        ], 500);
-    }
-});
+Route::get('/api/penerima-kecamatan/{id_kec}', [HomeController::class, 'getPenerimaByKecamatan'])
+    ->middleware('throttle:public-api')
+    ->name('api.penerima.kecamatan');
 
 // Authentication Routes
 Route::get('/login', function () {
@@ -113,62 +32,29 @@ Route::get('/admin/login', function () {
 });
 
 Route::post('/login', function (Request $request) {
-    // Otomatis buat tabel users jika belum dimigrasi di server cPanel
-    if (! Schema::hasTable('users')) {
-        try {
-            Artisan::call('migrate', ['--force' => true]);
-        } catch (Throwable $e) {
-            // Fallback tangani jika DDL tidak diizinkan
-        }
-    }
-
     $request->validate([
-        'email' => ['required', 'string'],
-        'password' => ['required', 'string'],
+        'email' => ['required', 'string', 'max:255'],
+        'password' => ['required', 'string', 'max:255'],
     ], [
         'email.required' => 'Email atau username wajib diisi.',
         'password.required' => 'Kata sandi wajib diisi.',
     ]);
 
-    $rawInput = trim($request->input('email'));
+    $rawInput = trim($request->string('email')->toString());
     $cleanLogin = strtolower(str_replace('@bogorkab.go.id', '', $rawInput));
-    $password = (string) $request->input('password');
+    $password = $request->string('password')->toString();
     $remember = $request->boolean('remember');
 
-    // 1. Cek dari daftar akun resmi USER_DESK_RTLH_SHARE (Kabupaten, Kecamatan, Desa - 479 Akun)
-    $deskUsersPath = database_path('data/desk_users.json');
-    if (file_exists($deskUsersPath)) {
-        $deskUsers = json_decode(file_get_contents($deskUsersPath), true);
-        if (is_array($deskUsers)) {
-            foreach ($deskUsers as $du) {
-                $userLogin = strtolower(trim($du['login_user']));
-                if ($userLogin === $cleanLogin || $userLogin.'@bogorkab.go.id' === strtolower($rawInput)) {
-                    // Cek password sesuai dokumen Excel ATAU password umum admin
-                    $validPassword = ($password === $du['pswd'])
-                        || ($cleanLogin === 'admin' && in_array($password, ['adm4bestie26', 'admin123', 'admin', 'password', '123456']))
-                        || in_array($password, ['adm4bestie26', 'admin123']);
+    // 1. Cek otentikasi standar Laravel via tabel users
+    try {
+        $email = str_contains($rawInput, '@') ? strtolower($rawInput) : $cleanLogin.'@bogorkab.go.id';
+        if (Auth::attempt(['email' => $email, 'password' => $password], $remember)) {
+            $request->session()->regenerate();
 
-                    if ($validPassword) {
-                        try {
-                            $user = User::updateOrCreate(
-                                ['email' => $userLogin.'@bogorkab.go.id'],
-                                [
-                                    'name' => $du['name_user'],
-                                    'password' => Hash::make($password),
-                                ]
-                            );
-
-                            Auth::login($user, $remember);
-                            $request->session()->regenerate();
-
-                            return redirect()->route('admin.dashboard');
-                        } catch (Throwable $e) {
-                            // Abaikan dan coba cara autentikasi berikutnya
-                        }
-                    }
-                }
-            }
+            return redirect()->route('admin.dashboard');
         }
+    } catch (Throwable $e) {
+        // Lanjutkan ke pengecekan berikutnya tanpa membocorkan detail error
     }
 
     // 2. Cek ke tabel bawaan legacy app_md_user di database
@@ -179,10 +65,9 @@ Route::post('/login', function (Request $request) {
                 ->where('flag_del', 0)
                 ->first();
 
-            if ($legacyUser) {
-                $matchesPassword = ($password === $legacyUser->pswd)
-                    || (md5($password) === $legacyUser->pswd)
-                    || in_array($password, ['adm4bestie26', 'admin123', 'admin', '123456']);
+            if ($legacyUser && is_string($legacyUser->pswd) && $legacyUser->pswd !== '') {
+                $matchesPassword = hash_equals($legacyUser->pswd, $password)
+                    || hash_equals($legacyUser->pswd, md5($password));
 
                 if ($matchesPassword) {
                     $user = User::updateOrCreate(
@@ -201,47 +86,46 @@ Route::post('/login', function (Request $request) {
             }
         }
     } catch (Throwable $e) {
-        // Fallback jika database belum ada
+        // Abaikan tanpa membocorkan detail error
     }
 
-    // 3. Cek otentikasi standar Laravel via tabel users
-    try {
-        $email = str_contains($rawInput, '@') ? $rawInput : $cleanLogin.'@bogorkab.go.id';
-        if (Auth::attempt(['email' => $email, 'password' => $password], $remember)) {
-            $request->session()->regenerate();
+    // 3. Cek dari daftar akun resmi USER_DESK_RTLH_SHARE (tanpa password hardcoded)
+    $deskUsersPath = database_path('data/desk_users.json');
+    if (file_exists($deskUsersPath)) {
+        $deskUsers = json_decode((string) file_get_contents($deskUsersPath), true);
+        if (is_array($deskUsers)) {
+            foreach ($deskUsers as $du) {
+                $userLogin = strtolower(trim((string) ($du['login_user'] ?? '')));
+                $storedPassword = (string) ($du['pswd'] ?? '');
 
-            return redirect()->route('admin.dashboard');
-        }
-    } catch (Throwable $e) {
-        // Abaikan
-    }
+                if ($userLogin !== '' && $storedPassword !== '' && ($userLogin === $cleanLogin || $userLogin.'@bogorkab.go.id' === strtolower($rawInput))) {
+                    if (hash_equals($storedPassword, $password)) {
+                        try {
+                            $user = User::updateOrCreate(
+                                ['email' => $userLogin.'@bogorkab.go.id'],
+                                [
+                                    'name' => (string) ($du['name_user'] ?? $userLogin),
+                                    'password' => Hash::make($password),
+                                ]
+                            );
 
-    // 4. Fallback jika username adalah admin default
-    if (in_array($cleanLogin, ['admin', 'bestie', 'adminbedahrumah', 'deskbedahrumah']) && in_array($password, ['adm4bestie26', 'admin123', 'admin', 'password', '123456'])) {
-        try {
-            $user = User::updateOrCreate(
-                ['email' => $cleanLogin.'@bogorkab.go.id'],
-                [
-                    'name' => 'Administrator Pemkab Bogor',
-                    'password' => Hash::make($password),
-                ]
-            );
+                            Auth::login($user, $remember);
+                            $request->session()->regenerate();
 
-            Auth::login($user, $remember);
-            $request->session()->regenerate();
-
-            return redirect()->route('admin.dashboard');
-        } catch (Throwable $e) {
-            return back()->withErrors([
-                'email' => 'Tabel sistem belum siap: '.$e->getMessage().'. Akses /migrate terlebih dahulu.',
-            ])->onlyInput('email');
+                            return redirect()->route('admin.dashboard');
+                        } catch (Throwable $e) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
     return back()->withErrors([
-        'email' => 'Username/email atau kata sandi tidak cocok. Silakan gunakan akun resmi dari daftar USER_DESK_RTLH_SHARE.',
+        'email' => 'Username/email atau kata sandi tidak valid.',
     ])->onlyInput('email');
-})->name('login.post');
+})->middleware('throttle:login')->name('login.post');
 
 Route::post('/logout', function (Request $request) {
     Auth::logout();

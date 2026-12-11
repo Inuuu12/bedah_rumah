@@ -1,10 +1,11 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Mencegah akses langsung ke file sensitif (.env, .git, composer.json, dll)
+    # Mencegah akses langsung ke file sensitif (.env, .git, composer.json, excel akun, dokumentasi, dll)
     RewriteRule ^\.(.*)$ - [F,L]
     RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor)/ - [F,L]
-    RewriteRule ^(composer\.json|composer\.lock|package\.json|package-lock\.json|vite\.config\.js|artisan) - [F,L]
+    RewriteRule ^(composer\.json|composer\.lock|package\.json|package-lock\.json|vite\.config\.js|phpunit\.xml|boost\.json|artisan)$ - [F,L]
+    RewriteRule \.(xlsx|xls|csv|sql|bak|md|log|env|ini|sh|yml|yaml)$ - [F,L,NC]
 
     # Mengarahkan seluruh request secara otomatis ke folder public/ jika DocumentRoot cPanel belum diset ke /public
     RewriteCond %{REQUEST_URI} !^/public/

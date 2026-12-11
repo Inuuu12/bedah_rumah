@@ -406,7 +406,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     let currentBnbaData = [];
 
     function onKecamatanChange(kecId) {

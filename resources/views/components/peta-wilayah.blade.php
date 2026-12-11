@@ -222,7 +222,7 @@
     </div>
 </section>
 
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     // 1. Data 40 Kecamatan Kabupaten Bogor (Dinamis dari Database dbbedahrumah)
     const dbKecamatan = {!! !empty($daftar40Kecamatan) ? json_encode($daftar40Kecamatan) : 'null' !!};
     const fallbackKecamatan = [
@@ -575,18 +575,24 @@
         }
         document.getElementById('map-quick-reset')?.classList.remove('hidden');
 
-        // 5. Ambil data asli penerima BNBA dari database via API
+        // 5. Ambil data asli penerima BNBA dari database via API (berpaginasi)
         const kecId = kec.id_kec || kec.nama;
-        fetch(`{{ url('/api/penerima-kecamatan') }}/${kecId}`)
-            .then(res => res.json())
-            .then(data => {
+        fetch(`{{ url('/api/penerima-kecamatan') }}/${encodeURIComponent(kecId)}?per_page=50`)
+            .then(res => {
+                if (!res.ok) {
+                    throw new Error('Gagal memuat data');
+                }
+                return res.json();
+            })
+            .then(payload => {
+                const data = Array.isArray(payload) ? payload : (payload?.data || []);
                 if (data && data.length > 0) {
                     currentSebaranData = data.map((item, i) => {
                         let finalLat = item.lat;
                         let finalLng = item.lng;
 
                         // Jika titik dari GPS Desa/Kelurahan (karena GPS rumah spesifik di bnba bernilai 0):
-                        // Tempatkan di koordinat desa aslinya dengan sebaran mikro berdasarkan ID & RT/RW agar tidak tumpuk di 1 titik
+                        // Tempatkan di koordinat desa aslinya dengan sebaran mikro berdasarkan ID agar tidak tumpuk di 1 titik
                         if (item.tipe_titik === 'gps_desa' && item.lat && item.lng) {
                             const hash = (parseInt(item.id_bnba) || (i + 1)) * 137 + (parseInt(item.rt) || 0) * 19 + (parseInt(item.rw) || 0) * 7;
                             const angle = (hash % 360) * (Math.PI / 180);
@@ -613,7 +619,7 @@
                             desa: item.desa_full || item.desa || '',
                             kondisi: item.alamat || (isRtlh ? 'Program RTLH APBD Kab. Bogor' : 'Program BSPS PUPR Kab. Bogor'),
                             bantuan: isRtlh ? 'Bantuan RTLH APBD' : 'Bantuan BSPS PUPR',
-                            status: item.status || 'PERSIAPAN',
+                            status: item.status || 'TERDATA',
                             tipe_titik: item.tipe_titik || 'gps_desa',
                             lat: finalLat,
                             lng: finalLng

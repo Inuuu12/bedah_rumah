@@ -477,7 +477,7 @@
 @endif
 
 @push('scripts')
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     function maskNumber(value) {
         if (!value || value === '0' || value === '-') return '-';
         const str = String(value).trim();

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Posting;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -167,85 +168,136 @@ class HomeController extends Controller
     }
 
     /**
-     * Endpoint API untuk mengambil daftar penerima BNBA spesifik per kecamatan saat titik/batas diklik
+     * Endpoint API untuk mengambil daftar penerima BNBA spesifik per kecamatan saat titik/batas diklik.
+     * Menerapkan validasi ketat ID kecamatan, paginasi, masking data pribadi, dan minimalisasi field publik.
      */
-    public function getPenerimaByKecamatan($id_kec)
+    public function getPenerimaByKecamatan(Request $request, string $id_kec): JsonResponse
     {
-        $warga = DB::table('app_md_bnba')
+        if (! ctype_digit($id_kec) || (int) $id_kec <= 0) {
+            return response()->json([
+                'message' => 'ID kecamatan tidak valid',
+            ], 400);
+        }
+
+        $kecamatanId = (int) $id_kec;
+        $isAuthenticated = Auth::check();
+        $perPage = min(max((int) $request->query('per_page', 25), 1), 50);
+
+        $columns = [
+            'app_md_bnba.id_bnba',
+            'app_md_bnba.name_bnba as nama',
+            'app_md_bnba.bnba_nik as nik',
+            'app_md_bnba.xkel as desa',
+            'app_md_bnba.cat_bnba',
+            'app_md_bnba.thn_bnba as tahun',
+            'app_md_mapgovpoint.gps_lat as desa_lat',
+            'app_md_mapgovpoint.gps_long as desa_long',
+        ];
+
+        if ($isAuthenticated) {
+            $columns = array_merge($columns, [
+                'app_md_bnba.bnba_rt as rt',
+                'app_md_bnba.bnba_rw as rw',
+                'app_md_bnba.bnba_alamat as alamat',
+                'app_md_bnba.st_akhir as status',
+                'app_md_bnba.gps_lat as house_lat',
+                'app_md_bnba.gps_long as house_long',
+                'app_md_mapgovpoint.name_mapgovpoint as nama_desa_titik',
+            ]);
+        }
+
+        $paginator = DB::table('app_md_bnba')
             ->leftJoin('app_md_mapgovpoint', function ($join) {
                 $join->on('app_md_bnba.id_kel', '=', 'app_md_mapgovpoint.id_kel')
                     ->whereIn('app_md_mapgovpoint.id_mapgov', [3, 4])
                     ->where('app_md_mapgovpoint.flag_del', 0);
             })
-            ->where(function ($q) use ($id_kec) {
-                if (is_numeric($id_kec)) {
-                    $q->where('app_md_bnba.id_kec', $id_kec);
-                } else {
-                    $q->where('app_md_bnba.xkec', strtoupper($id_kec));
-                }
-            })
-            ->select(
-                'app_md_bnba.id_bnba',
-                'app_md_bnba.name_bnba as nama',
-                'app_md_bnba.bnba_nik as nik',
-                'app_md_bnba.xkel as desa',
-                'app_md_bnba.bnba_rt as rt',
-                'app_md_bnba.bnba_rw as rw',
-                'app_md_bnba.bnba_alamat as alamat',
-                'app_md_bnba.cat_bnba',
-                'app_md_bnba.st_akhir as status',
-                'app_md_bnba.thn_bnba as tahun',
-                'app_md_bnba.gps_lat as house_lat',
-                'app_md_bnba.gps_long as house_long',
-                'app_md_mapgovpoint.gps_lat as desa_lat',
-                'app_md_mapgovpoint.gps_long as desa_long',
-                'app_md_mapgovpoint.name_mapgovpoint as nama_desa_titik'
-            )
+            ->where('app_md_bnba.id_kec', $kecamatanId)
+            ->select($columns)
             ->orderBy('app_md_bnba.id_bnba')
-            ->limit(350)
-            ->get();
+            ->paginate($perPage);
 
-        // Samarkan NIK dan nama untuk privasi publik serta set program RTLH/BSPS & koordinat
-        $warga->transform(function ($item) {
-            $item->program = str_contains(strtoupper($item->cat_bnba ?? ''), 'APBD') ? 'RTLH' : 'BSPS';
+        $items = $paginator->getCollection()->map(function ($item) use ($isAuthenticated): array {
+            $program = str_contains(strtoupper($item->cat_bnba ?? ''), 'APBD') ? 'RTLH' : 'BSPS';
 
-            if (strlen($item->nik ?? '') >= 16) {
-                $item->nik = Auth::check()
-                    ? $item->nik
-                    : substr($item->nik, 0, 6).'******'.substr($item->nik, -4);
+            $rawNik = (string) ($item->nik ?? '');
+            if ($isAuthenticated) {
+                $maskedNik = $rawNik;
+            } elseif (strlen($rawNik) >= 16) {
+                $maskedNik = substr($rawNik, 0, 6).'******'.substr($rawNik, -4);
+            } elseif (strlen($rawNik) > 4) {
+                $maskedNik = substr($rawNik, 0, 2).str_repeat('*', max(1, strlen($rawNik) - 4)).substr($rawNik, -2);
+            } else {
+                $maskedNik = $rawNik !== '' ? str_repeat('*', strlen($rawNik)) : '-';
             }
 
-            // Sensor nama warga untuk privasi publik: menyisakan 1 huruf awal per kata jika belum login admin
-            $item->nama = self::maskName($item->nama);
-
-            $item->desa_full = ($item->desa ? 'Desa/Kel. '.$item->desa : '').
-                               ($item->rt ? ', RT '.$item->rt : '').
-                               ($item->rw ? '/RW '.$item->rw : '');
-
-            // Prioritas koordinat:
-            // 1. Koordinat GPS asli rumah (jika ada dan != 0)
-            // 2. Koordinat GPS asli kantor desa/kelurahan dari app_md_mapgovpoint
-            $hasHouseGps = $item->house_lat && (float) $item->house_lat != 0 && $item->house_long && (float) $item->house_long != 0;
             $hasDesaGps = $item->desa_lat && (float) $item->desa_lat != 0 && $item->desa_long && (float) $item->desa_long != 0;
 
-            if ($hasHouseGps) {
-                $item->lat = (float) $item->house_lat;
-                $item->lng = (float) $item->house_long;
-                $item->tipe_titik = 'gps_rumah';
-            } elseif ($hasDesaGps) {
-                $item->lat = (float) $item->desa_lat;
-                $item->lng = (float) $item->desa_long;
-                $item->tipe_titik = 'gps_desa';
-            } else {
-                $item->lat = null;
-                $item->lng = null;
-                $item->tipe_titik = 'kecamatan_fallback';
+            if ($isAuthenticated) {
+                $hasHouseGps = $item->house_lat && (float) $item->house_lat != 0 && $item->house_long && (float) $item->house_long != 0;
+
+                if ($hasHouseGps) {
+                    $lat = (float) $item->house_lat;
+                    $lng = (float) $item->house_long;
+                    $tipeTitik = 'gps_rumah';
+                } elseif ($hasDesaGps) {
+                    $lat = (float) $item->desa_lat;
+                    $lng = (float) $item->desa_long;
+                    $tipeTitik = 'gps_desa';
+                } else {
+                    $lat = null;
+                    $lng = null;
+                    $tipeTitik = 'kecamatan_fallback';
+                }
+
+                return [
+                    'id_bnba' => $item->id_bnba,
+                    'nama' => self::maskName($item->nama),
+                    'nik' => $maskedNik,
+                    'desa' => $item->desa,
+                    'rt' => $item->rt,
+                    'rw' => $item->rw,
+                    'alamat' => $item->alamat,
+                    'desa_full' => ($item->desa ? 'Desa/Kel. '.$item->desa : '')
+                        .($item->rt ? ', RT '.$item->rt : '')
+                        .($item->rw ? '/RW '.$item->rw : ''),
+                    'program' => $program,
+                    'status' => $item->status,
+                    'tahun' => $item->tahun,
+                    'house_lat' => (float) ($item->house_lat ?? 0),
+                    'house_long' => (float) ($item->house_long ?? 0),
+                    'lat' => $lat,
+                    'lng' => $lng,
+                    'tipe_titik' => $tipeTitik,
+                ];
             }
 
-            return $item;
-        });
+            // Respons publik: minimalisasi field, house_lat/house_long SELALU 0, hanya centroid desa
+            return [
+                'id_bnba' => $item->id_bnba,
+                'nama' => self::maskName($item->nama),
+                'nik' => $maskedNik,
+                'desa' => $item->desa,
+                'desa_full' => $item->desa ? 'Desa/Kel. '.$item->desa : '',
+                'program' => $program,
+                'tahun' => $item->tahun,
+                'house_lat' => 0,
+                'house_long' => 0,
+                'lat' => $hasDesaGps ? (float) $item->desa_lat : null,
+                'lng' => $hasDesaGps ? (float) $item->desa_long : null,
+                'tipe_titik' => $hasDesaGps ? 'gps_desa' : 'kecamatan_fallback',
+            ];
+        })->values();
 
-        return response()->json($warga);
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+            ],
+        ]);
     }
 
     /**

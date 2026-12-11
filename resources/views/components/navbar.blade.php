@@ -78,7 +78,7 @@
             @endauth
         </div>
     </div>
-    <script>
+    <script nonce="{{ $cspNonce ?? '' }}">
         function toggleMobileNav() {
             const nav = document.getElementById('mobile-nav');
             nav.classList.toggle('hidden');

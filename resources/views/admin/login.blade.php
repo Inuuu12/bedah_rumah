@@ -22,20 +22,6 @@
     @endphp
     @if ($hasManifest || $hasHot)
         @vite(['resources/css/app.css', 'resources/js/app.js'])
-    @else
-        <!-- Fallback Tailwind CSS CDN -->
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        fontFamily: {
-                            sans: ['Poppins', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-                        }
-                    }
-                }
-            }
-        </script>
     @endif
 
     <style>
@@ -177,17 +163,7 @@
         <span>&copy; {{ date('Y') }} Pemerintah Kabupaten Bogor • Bidang Perumahan</span>
     </footer>
 
-    <script>
-        function fillAdminCredentials() {
-            const emailInput = document.getElementById('email');
-            const passwordInput = document.getElementById('password');
-            if (emailInput && passwordInput) {
-                emailInput.value = 'admin';
-                passwordInput.value = 'admin123';
-                emailInput.focus();
-            }
-        }
-
+    <script nonce="{{ $cspNonce ?? '' }}">
         function togglePasswordVisibility() {
             const passwordInput = document.getElementById('password');
             const eyeIcon = document.getElementById('eye-icon');

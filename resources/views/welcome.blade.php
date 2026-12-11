@@ -27,20 +27,6 @@
     @endphp
     @if ($hasManifest || $hasHot)
         @vite(['resources/css/app.css', 'resources/js/app.js'])
-    @else
-        <!-- Fallback Tailwind CSS CDN -->
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        fontFamily: {
-                            sans: ['Poppins', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-                        }
-                    }
-                }
-            }
-        </script>
     @endif
 
     <style>
@@ -244,7 +230,7 @@
     </footer>
 
     {{-- Script Animasi Scroll Halus & Scroll Reveal --}}
-    <script>
+    <script nonce="{{ $cspNonce ?? '' }}">
         document.addEventListener('DOMContentLoaded', function () {
             // 1. Smooth Scrolling dengan offset Navbar dinamis
             function getNavHeight() {

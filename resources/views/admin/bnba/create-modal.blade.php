@@ -266,7 +266,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     function openCreateModal() {
         const modal = document.getElementById('create-bnba-modal');
         if (modal) {

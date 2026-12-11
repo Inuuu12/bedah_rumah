@@ -443,7 +443,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ $cspNonce ?? '' }}">
     let currentBnbaData = @json($bnbaList ?? []);
 
     function onKecamatanChange(kecId) {

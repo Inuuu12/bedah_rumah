@@ -22,19 +22,6 @@
     @endphp
     @if ($hasManifest || $hasHot)
         @vite(['resources/css/app.css', 'resources/js/app.js'])
-    @else
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        fontFamily: {
-                            sans: ['Poppins', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-                        }
-                    }
-                }
-            }
-        </script>
     @endif
 
     <style>
@@ -254,7 +241,7 @@
     </div>
 
     {{-- Script toggle sidebar mobile --}}
-    <script>
+    <script nonce="{{ $cspNonce ?? '' }}">
         function toggleMobileSidebar() {
             const sidebar = document.getElementById('admin-sidebar');
             const backdrop = document.getElementById('sidebar-backdrop');
